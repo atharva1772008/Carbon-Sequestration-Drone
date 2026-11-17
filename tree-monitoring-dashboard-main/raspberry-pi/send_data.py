@@ -1,128 +1,324 @@
-"""
-Raspberry Pi — Tree Data Sender
-================================
-This script reads data from the TOF sensor and camera, then sends it
-to the backend API.
-
-Requirements:
-    pip install requests python-dotenv
-
-Usage:
-    1. Copy .env.example to .env and fill in your values.
-    2. Run:  python send_data.py
-"""
 
 import os
 import time
+import math
 import requests
-from dotenv import load_dotenv
 
-# Load config from the .env file in the same directory
+from dotenv import load_dotenv
+from pymavlink import mavutil
+
+from tof_sensor import SEN0648
+from camera import TreeCamera
+
 load_dotenv()
 
-API_URL       = os.getenv("API_URL", "http://localhost:3001")
-DEVICE_SECRET = os.getenv("DEVICE_SECRET", "")
-TREE_ID       = os.getenv("TREE_ID", "TREE-001")
-SEND_INTERVAL = int(os.getenv("SEND_INTERVAL_SECONDS", "10"))
-MAX_RETRIES   = int(os.getenv("MAX_RETRIES", "3"))
+# ==================================================
+# CONFIGURATION
+# ==================================================
 
-ENDPOINT = f"{API_URL}/api/tree/data"
-HEADERS  = {"X-Secret-Key": DEVICE_SECRET}
+API_URL = os.getenv("API_URL", "").rstrip("/")
+DEVICE_SECRET = os.getenv("DEVICE_SECRET")
+TREE_ID = os.getenv("TREE_ID", "TREE-001")
 
+MAVLINK_PORT = os.getenv("MAVLINK_PORT", "/dev/ttyAMA0")
+MAVLINK_BAUD = int(os.getenv("MAVLINK_BAUD", "57600"))
 
-def read_tof_sensor() -> float:
-    """
-    TODO: Replace this stub with your actual TOF sensor library.
-    Example for VL53L0X:
-        import VL53L0X
-        tof = VL53L0X.VL53L0X()
-        tof.start_ranging()
-        distance = tof.get_distance()
-        tof.stop_ranging()
-        return distance / 10  # mm → cm
-    """
-    # ← Replace this with your real sensor reading
-    import random
-    return round(random.uniform(10.0, 500.0), 2)
+TOF_PORT = os.getenv("TOF_PORT", "/dev/ttyUSB0")
+TOF_BAUD = int(os.getenv("TOF_BAUD", "921600"))
 
+CH6_THRESHOLD = int(os.getenv("CH6_THRESHOLD", "1500"))
 
-def capture_image(save_path: str = "/tmp/tree_capture.jpg") -> str | None:
-    """
-    TODO: Replace this stub with your actual camera code.
-    Example using picamera2:
-        from picamera2 import Picamera2
-        cam = Picamera2()
-        cam.start()
-        cam.capture_file(save_path)
-        cam.stop()
-        return save_path
-    """
-    # ← Replace this with your real camera capture
-    # Return None if no image is available
-    return None
+CAPTURE_DIR = os.getenv(
+    "CAPTURE_DIR",
+    "/home/raspberrypi/drone_scripts/captures"
+)
+
+API_TIMEOUT = int(os.getenv("API_TIMEOUT", "30"))
+
+# Keep false until physical ToF accuracy is verified.
+ENABLE_UPLOAD = (
+    os.getenv("ENABLE_UPLOAD", "false").lower() == "true"
+)
+
+# Accept either the backend base URL or complete endpoint.
+if API_URL.endswith("/api/tree/data"):
+    ENDPOINT = API_URL
+else:
+    ENDPOINT = f"{API_URL}/api/tree/data"
 
 
-def send_data(tree_id: str, tof_cm: float, image_path: str | None) -> bool:
-    """
-    Send one reading to the backend API.
-    Returns True on success, False on failure.
-    """
-    form_data = {
-        "treeId":         tree_id,
-        "tofMeasurement": str(tof_cm),
-    }
+# ==================================================
+# CONFIG VALIDATION
+# ==================================================
 
-    files = None
-    if image_path and os.path.exists(image_path):
-        files = {"image": open(image_path, "rb")}
+def validate_config():
 
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            response = requests.post(
-                ENDPOINT,
-                headers=HEADERS,
-                data=form_data,
-                files=files,
-                timeout=15,
-            )
-            if response.status_code == 201:
-                print(f"  ✅ Sent — Tree: {tree_id}, TOF: {tof_cm} cm")
-                return True
-            else:
-                print(f"  ⚠️  Attempt {attempt}/{MAX_RETRIES}: Server responded {response.status_code} — {response.text}")
-        except requests.exceptions.ConnectionError:
-            print(f"  ❌ Attempt {attempt}/{MAX_RETRIES}: Cannot reach server at {ENDPOINT}")
-        except requests.exceptions.Timeout:
-            print(f"  ❌ Attempt {attempt}/{MAX_RETRIES}: Request timed out")
-        except Exception as e:
-            print(f"  ❌ Attempt {attempt}/{MAX_RETRIES}: Unexpected error — {e}")
+    if not API_URL or "localhost" in API_URL:
+        raise RuntimeError(
+            "Set API_URL to your Windows LAN IP in .env"
+        )
 
-        if attempt < MAX_RETRIES:
-            time.sleep(2)
-
-    return False
+    if ENABLE_UPLOAD and not DEVICE_SECRET:
+        raise RuntimeError(
+            "DEVICE_SECRET missing from .env"
+        )
 
 
-def main():
-    print("=" * 50)
-    print("🌳 Tree Monitor — Raspberry Pi Client")
-    print(f"   Sending to : {ENDPOINT}")
-    print(f"   Tree ID    : {TREE_ID}")
-    print(f"   Interval   : every {SEND_INTERVAL}s")
-    print("=" * 50)
+# ==================================================
+# PIXHAWK CONNECTION
+# ==================================================
 
-    if not DEVICE_SECRET:
-        print("⛔ DEVICE_SECRET is not set in .env — the server will reject requests.")
-        return
+def connect_pixhawk():
+
+    print("[PIXHAWK] Connecting...")
+
+    master = mavutil.mavlink_connection(
+        MAVLINK_PORT,
+        baud=MAVLINK_BAUD
+    )
+
+    heartbeat = master.wait_heartbeat(timeout=30)
+
+    if heartbeat is None:
+        master.close()
+        raise RuntimeError("No Pixhawk heartbeat received")
+
+    print("[PIXHAWK] Heartbeat received")
+
+    return master
+
+
+# ==================================================
+# CH6 TRIGGER DETECTION
+# ==================================================
+
+def wait_for_ch6(master):
+
+    armed = False
+
+    print("\n[TRIGGER] Waiting for CH6 OFF...")
+    print("[TRIGGER] OFF = arm | ON = capture")
 
     while True:
-        print(f"\n📡 Reading sensor…")
-        tof_cm     = read_tof_sensor()
-        image_path = capture_image()
 
-        send_data(TREE_ID, tof_cm, image_path)
-        print(f"   Next reading in {SEND_INTERVAL}s…")
-        time.sleep(SEND_INTERVAL)
+        message = master.recv_match(
+            type=["RC_CHANNELS", "RC_CHANNELS_RAW"],
+            blocking=True,
+            timeout=1
+        )
+
+        if message is None:
+            continue
+
+        pwm = getattr(message, "chan6_raw", None)
+
+        if pwm is None or pwm == 0:
+            continue
+
+        print(
+            f"\r[PIXHAWK] CH6 PWM: {pwm}   ",
+            end="",
+            flush=True
+        )
+
+        if pwm < CH6_THRESHOLD:
+
+            if not armed:
+                armed = True
+                print("\n[TRIGGER] Armed. Waiting for ON...")
+
+        elif pwm >= CH6_THRESHOLD and armed:
+
+            print("\n[TRIGGER] CH6 ON detected!")
+
+            return
+
+
+# ==================================================
+# TOF + CAMERA + UPLOAD
+# ==================================================
+
+def capture_and_send(tof, camera):
+
+    print("\n[TOF] Reading sensor...")
+
+    try:
+
+        measurement = tof.read_measurement(timeout=3)
+
+        distance_cm = float(measurement["distance_cm"])
+
+        if (
+            measurement["status"] != SEN0648.VALID_STATUS
+            or not math.isfinite(distance_cm)
+            or not 5 <= distance_cm <= 5000
+        ):
+            raise ValueError("Invalid ToF measurement")
+
+        print(f"[TOF] Distance: {distance_cm:.2f} cm")
+        print(
+            f"[TOF] Signal strength: "
+            f"{measurement['signal_strength']}"
+        )
+        print(f"[TOF] Precision: {measurement['precision']}")
+
+    except Exception as error:
+
+        print("[TOF] Measurement failed:", error)
+        print("[SYSTEM] Capture aborted. No record sent.")
+
+        return
+
+    # --------------------------------------------------
+    # CAMERA CAPTURE
+    # --------------------------------------------------
+
+    print("\n[CAMERA] Capturing image...")
+
+    try:
+
+        image_path = camera.capture()
+
+        print("[CAMERA] Image saved:", image_path)
+
+    except Exception as error:
+
+        print("[CAMERA] Capture failed:", error)
+        print("[SYSTEM] No record sent.")
+
+        return
+
+    # --------------------------------------------------
+    # DRY RUN MODE
+    # --------------------------------------------------
+
+    if not ENABLE_UPLOAD:
+
+        print("\n[DRY RUN] Sensor and camera capture completed.")
+        print("[DRY RUN] Upload disabled.")
+        print("[DRY RUN] No dashboard record created.")
+
+        return
+
+    # --------------------------------------------------
+    # BACKEND UPLOAD
+    # --------------------------------------------------
+
+    data = {
+        "treeId": TREE_ID,
+        "tofMeasurement": str(distance_cm)
+    }
+
+    headers = {
+        "X-Secret-Key": DEVICE_SECRET
+    }
+
+    print("\n[API] Uploading record...")
+
+    try:
+
+        with open(image_path, "rb") as image_file:
+
+            response = requests.post(
+                ENDPOINT,
+                headers=headers,
+                data=data,
+                files={
+                    "image": (
+                        os.path.basename(image_path),
+                        image_file,
+                        "image/jpeg"
+                    )
+                },
+                timeout=API_TIMEOUT
+            )
+
+        response.raise_for_status()
+
+        print("[API] Upload successful!")
+        print("[API] Response:", response.text)
+
+    except requests.exceptions.RequestException as error:
+
+        print("[API] Upload failed:", error)
+        print(
+            "[API] Check backend records before "
+            "attempting another upload."
+        )
+
+
+# ==================================================
+# MAIN
+# ==================================================
+
+def main():
+
+    validate_config()
+
+    print("=" * 50)
+    print("TREE MONITOR - CH6 TRIGGER MODE")
+    print("Backend:", ENDPOINT)
+    print("Tree ID:", TREE_ID)
+    print("CH6 threshold:", CH6_THRESHOLD)
+    print("Upload enabled:", ENABLE_UPLOAD)
+    print("=" * 50)
+
+    master = None
+    tof = None
+    camera = None
+
+    try:
+
+        # Initialize Pixhawk
+        master = connect_pixhawk()
+
+        # Initialize ToF
+        print("[TOF] Initializing...")
+
+        tof = SEN0648(
+            port=TOF_PORT,
+            baudrate=TOF_BAUD
+        )
+
+        # Initialize camera
+        print("[CAMERA] Initializing...")
+
+        camera = TreeCamera(CAPTURE_DIR)
+
+        print("\n[SYSTEM] All components initialized.")
+
+        # Main trigger loop
+        while True:
+
+            wait_for_ch6(master)
+
+            capture_and_send(tof, camera)
+
+            print(
+                "\n[SYSTEM] Waiting for CH6 OFF "
+                "before next capture."
+            )
+
+    except KeyboardInterrupt:
+
+        print("\n[SYSTEM] Stopping Tree Monitor...")
+
+    except Exception as error:
+
+        print("\n[FATAL ERROR]", error)
+
+    finally:
+
+        if camera is not None:
+            camera.close()
+
+        if tof is not None:
+            tof.close()
+
+        if master is not None:
+            master.close()
+
+        print("[SYSTEM] Shutdown complete.")
 
 
 if __name__ == "__main__":
