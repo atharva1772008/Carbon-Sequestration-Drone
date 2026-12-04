@@ -11,7 +11,7 @@ Raspberry Pi  ──►  Backend API  ──►  MongoDB  ──►  Frontend Da
   (sensor)         (Node.js)          (DB)          (React table)
 ```
 
-1. A **Raspberry Pi** measures the distance to a tree using a TOF sensor and takes a photo.
+1. A **Raspberry Pi** measures the distance to a tree using a TOF sensor, reads the tree's **GPS location** from the Pixhawk flight controller, and takes a photo.
 2. It **sends** this data to our backend server every few seconds.
 3. The backend **stores** the data in a database.
 4. The **web dashboard** displays all readings in a table — updated automatically.
@@ -137,6 +137,9 @@ python send_data.py
 | `TREE_ID` | Unique name for the tree being monitored |
 | `SEND_INTERVAL_SECONDS` | How often the Pi sends data (in seconds) |
 | `MAX_RETRIES` | How many times to retry if the network fails |
+| `GPS_TIMEOUT` | Seconds to wait for a valid 3D GPS fix from the Pixhawk |
+| `GPS_STREAM_RATE_HZ` | Requested Pixhawk position stream rate (Hz) |
+| `REQUIRE_GPS` | If `true`, skip uploads that have no GPS fix (default `false`) |
 
 ---
 
@@ -197,6 +200,11 @@ Used by the **Raspberry Pi** to send a TOF measurement and (optionally) a tree p
 | `treeId` | `string` | ✅ Yes | Unique identifier for the tree (e.g. `TREE-001`) |
 | `tofMeasurement` | `number` | ✅ Yes | Distance reading from the TOF sensor in **centimetres** |
 | `image` | `file` | ❌ Optional | Photo of the tree (jpeg, jpg, png, gif, webp — max 10 MB) |
+| `latitude` | `number` | ❌ Optional | GPS latitude in decimal degrees (`-90` to `90`) |
+| `longitude` | `number` | ❌ Optional | GPS longitude in decimal degrees (`-180` to `180`) |
+| `altitude` | `number` | ❌ Optional | GPS altitude above mean sea level in **metres** |
+
+> `latitude` and `longitude` must be sent together. When no GPS fix is available, the Pi still uploads the reading and the location is stored as `null`.
 
 **Response** `201 Created`
 ```json
@@ -208,6 +216,9 @@ Used by the **Raspberry Pi** to send a TOF measurement and (optionally) a tree p
     "treeId": "TREE-001",
     "tofMeasurement": 123.4,
     "imageName": "tree-1722345678901-483920.jpg",
+    "latitude": 18.52043,
+    "longitude": 73.856743,
+    "altitude": 560.2,
     "createdAt": "2024-07-30T10:14:38.000Z",
     "updatedAt": "2024-07-30T10:14:38.000Z"
   }
@@ -309,6 +320,9 @@ GET http://localhost:3001/api/tree/data
       "tofMeasurement": 145.7,
       "imageName": "tree-1722345999001-112233.jpg",
       "imageUrl": "http://localhost:3001/uploads/tree-1722345999001-112233.jpg",
+      "latitude": 18.520431,
+      "longitude": 73.856744,
+      "altitude": 560.3,
       "createdAt": "2024-07-30T10:26:39.000Z"
     },
     {
@@ -317,6 +331,9 @@ GET http://localhost:3001/api/tree/data
       "tofMeasurement": 123.4,
       "imageName": "tree-1722345678901-483920.jpg",
       "imageUrl": "http://localhost:3001/uploads/tree-1722345678901-483920.jpg",
+      "latitude": 18.52043,
+      "longitude": 73.856743,
+      "altitude": 560.2,
       "createdAt": "2024-07-30T10:14:38.000Z"
     }
   ]

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import TreeMap from './TreeMap'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001'
 
@@ -61,7 +62,7 @@ function TreeTable({ data, loading, error, dbhMap, onDbhChange }) {
     })
   }
 
-  const colSpan = 7
+  const colSpan = 8
 
   if (loading) {
     return (
@@ -119,6 +120,7 @@ function TreeTable({ data, loading, error, dbhMap, onDbhChange }) {
             </th>
             <th>CO₂ Stored</th>
             <th>Image</th>
+            <th>Location</th>
             <th>Recorded At</th>
           </tr>
         </thead>
@@ -177,6 +179,23 @@ function TreeTable({ data, loading, error, dbhMap, onDbhChange }) {
                     <div className="thumb-wrapper" title="No image uploaded">
                       <span className="no-image">🚫</span>
                     </div>
+                  )}
+                </td>
+                <td>
+                  {row.latitude !== null && row.latitude !== undefined &&
+                  row.longitude !== null && row.longitude !== undefined ? (
+                    <div className="location-cell">
+                      <span className="location-coords">
+                        {Number(row.latitude).toFixed(6)}, {Number(row.longitude).toFixed(6)}
+                      </span>
+                      {row.altitude !== null && row.altitude !== undefined && (
+                        <span className="location-alt">
+                          {Number(row.altitude).toFixed(2)} m MSL
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="location-empty">—</span>
                   )}
                 </td>
                 <td>
@@ -246,6 +265,11 @@ export default function App() {
     ? (data.reduce((s, d) => s + d.tofMeasurement, 0) / data.length).toFixed(1)
     : '—'
   const withImages = data.filter((d) => d.imageUrl).length
+  const locatedTrees = data.filter(
+    (d) =>
+      d.latitude !== null && d.latitude !== undefined &&
+      d.longitude !== null && d.longitude !== undefined
+  ).length
 
   // Total CO₂ across all rows with a DBH entered
   const totalCO2 = data.reduce((sum, row) => {
@@ -254,6 +278,12 @@ export default function App() {
     return sum + (co2 ?? 0)
   }, 0)
   const totalCO2Display = totalCO2 > 0 ? totalCO2.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'
+
+  // Per-row CO₂ for the map popups (same DBH values as the table)
+  const mapData = data.map((row) => ({
+    ...row,
+    co2: calcCO2(parseFloat(dbhMap[row._id] ?? '')),
+  }))
 
   return (
     <div className="app-wrapper">
@@ -297,6 +327,12 @@ export default function App() {
           <div className="stat-label">With Images</div>
           <div className="stat-value">{withImages}</div>
           <div className="stat-sub">photos captured</div>
+        </div>
+        <div className="stat-card">
+          <span className="stat-icon">🛰️</span>
+          <div className="stat-label">Located Trees</div>
+          <div className="stat-value">{locatedTrees}</div>
+          <div className="stat-sub">with GPS fix</div>
         </div>
         <div className="stat-card stat-card--co2">
           <span className="stat-icon">🌍</span>
@@ -357,6 +393,17 @@ export default function App() {
             <span className="formula-result-label">kg CO₂<br/>stored</span>
           </div>
         </div>
+      </div>
+
+      {/* Tree Locations Map */}
+      <div className="map-card">
+        <div className="table-header">
+          <div>
+            <div className="table-title">Tree Locations</div>
+            
+          </div>
+        </div>
+        <TreeMap data={mapData} />
       </div>
 
       {/* Table */}

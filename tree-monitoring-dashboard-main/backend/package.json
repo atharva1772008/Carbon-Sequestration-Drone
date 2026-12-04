@@ -5,7 +5,10 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "seed": "node src/seed.js",
+    "seed:clear": "node src/seed.js --clear",
+    "db:reset": "node src/seed.js --reset"
   },
   "dependencies": {
     "cors": "^2.8.5",

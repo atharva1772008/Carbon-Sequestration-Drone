@@ -35,6 +35,18 @@ CAPTURE_DIR = os.getenv(
 
 API_TIMEOUT = int(os.getenv("API_TIMEOUT", "30"))
 
+# ==================================================
+# GPS LOCATION SETTINGS
+# ==================================================
+
+GPS_TIMEOUT = int(os.getenv("GPS_TIMEOUT", "10"))
+GPS_STREAM_RATE_HZ = int(os.getenv("GPS_STREAM_RATE_HZ", "5"))
+
+# When true, a capture without a valid GPS fix is not uploaded.
+REQUIRE_GPS = (
+    os.getenv("REQUIRE_GPS", "false").lower() == "true"
+)
+
 # Keep false until physical ToF accuracy is verified.
 ENABLE_UPLOAD = (
     os.getenv("ENABLE_UPLOAD", "false").lower() == "true"
@@ -135,10 +147,76 @@ def wait_for_ch6(master):
 
 
 # ==================================================
+# GPS LOCATION
+# ==================================================
+
+def read_gps_location(master):
+
+    print("\n[GPS] Requesting position stream...")
+
+    try:
+
+        master.mav.request_data_stream_send(
+            master.target_system,
+            master.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_POSITION,
+            GPS_STREAM_RATE_HZ,
+            1
+        )
+
+    except Exception as error:
+
+        print("[GPS] Could not request position stream:", error)
+
+    deadline = time.monotonic() + GPS_TIMEOUT
+
+    while time.monotonic() < deadline:
+
+        message = master.recv_match(
+            type=["GPS_RAW_INT", "GLOBAL_POSITION_INT"],
+            blocking=True,
+            timeout=1
+        )
+
+        if message is None:
+            continue
+
+        # GPS_RAW_INT carries fix quality; require a 3D fix or better
+        if message.get_type() == "GPS_RAW_INT":
+            if getattr(message, "fix_type", 0) < 3:
+                continue
+
+        lat_e7 = getattr(message, "lat", 0)
+        lon_e7 = getattr(message, "lon", 0)
+
+        # Skip empty / unset coordinates
+        if lat_e7 == 0 and lon_e7 == 0:
+            continue
+
+        location = {
+            "latitude": lat_e7 / 1e7,
+            "longitude": lon_e7 / 1e7,
+            "altitude": getattr(message, "alt", 0) / 1000.0
+        }
+
+        print(
+            f"[GPS] Location: {location['latitude']:.6f}, "
+            f"{location['longitude']:.6f} "
+            f"({location['altitude']:.2f} m MSL)"
+        )
+
+        return location
+
+    print("[GPS] No valid GPS fix received within timeout.")
+
+    return None
+
+
+# ==================================================
 # TOF + CAMERA + UPLOAD
 # ==================================================
 
-def capture_and_send(tof, camera):
+def capture_and_send(master, tof, camera):
 
     print("\n[TOF] Reading sensor...")
 
@@ -189,12 +267,33 @@ def capture_and_send(tof, camera):
         return
 
     # --------------------------------------------------
+    # GPS LOCATION
+    # --------------------------------------------------
+
+    location = read_gps_location(master)
+
+    if location is None and REQUIRE_GPS:
+
+        print(
+            "[SYSTEM] No GPS location and REQUIRE_GPS is enabled. "
+            "No record sent."
+        )
+
+        return
+
+    # --------------------------------------------------
     # DRY RUN MODE
     # --------------------------------------------------
 
     if not ENABLE_UPLOAD:
 
         print("\n[DRY RUN] Sensor and camera capture completed.")
+
+        if location is not None:
+            print("[DRY RUN] GPS location:", location)
+        else:
+            print("[DRY RUN] No GPS location available.")
+
         print("[DRY RUN] Upload disabled.")
         print("[DRY RUN] No dashboard record created.")
 
@@ -208,6 +307,16 @@ def capture_and_send(tof, camera):
         "treeId": TREE_ID,
         "tofMeasurement": str(distance_cm)
     }
+
+    if location is not None:
+
+        data["latitude"] = str(location["latitude"])
+        data["longitude"] = str(location["longitude"])
+        data["altitude"] = str(location["altitude"])
+
+    else:
+
+        print("[GPS] Uploading without location (optional).")
 
     headers = {
         "X-Secret-Key": DEVICE_SECRET
@@ -261,6 +370,8 @@ def main():
     print("Tree ID:", TREE_ID)
     print("CH6 threshold:", CH6_THRESHOLD)
     print("Upload enabled:", ENABLE_UPLOAD)
+    print("GPS timeout:", GPS_TIMEOUT, "s")
+    print("Require GPS:", REQUIRE_GPS)
     print("=" * 50)
 
     master = None
@@ -292,7 +403,7 @@ def main():
 
             wait_for_ch6(master)
 
-            capture_and_send(tof, camera)
+            capture_and_send(master, tof, camera)
 
             print(
                 "\n[SYSTEM] Waiting for CH6 OFF "

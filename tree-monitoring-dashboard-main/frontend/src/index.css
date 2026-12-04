@@ -463,6 +463,67 @@ td { padding: 0.85rem 1.25rem; vertical-align: middle; color: var(--t1); }
 
 .timestamp { font-size: 0.75rem; color: var(--t2); white-space: nowrap; }
 
+/* --- Location Cell ------------------------------------------------------- */
+.location-cell { display: flex; flex-direction: column; gap: 0.15rem; }
+.location-coords {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--t1);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.location-alt { font-size: 0.65rem; color: var(--t3); }
+.location-empty { color: var(--t3); font-size: 0.85rem; }
+
+/* --- Tree Map ------------------------------------------------------------ */
+.map-card {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  overflow: hidden;
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-lg);
+  margin-bottom: 1.75rem;
+}
+
+.tree-map {
+  width: 100%;
+  height: 420px;
+  background: #0b1420;
+}
+
+.leaflet-container {
+  background: #0b1420;
+  font-family: inherit;
+}
+
+.map-popup { font-size: 0.8rem; line-height: 1.5; min-width: 140px; }
+.map-popup strong { display: block; margin-bottom: 0.35rem; color: #166534; }
+.map-popup-co2 { margin-bottom: 0.35rem; font-weight: 700; color: #0284c7; }
+.map-popup img {
+  width: 120px;
+  height: 90px;
+  object-fit: cover;
+  border-radius: 6px;
+  margin-top: 0.4rem;
+  display: block;
+}
+
+.map-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 220px;
+  padding: 1.5rem;
+  text-align: center;
+  color: var(--t2);
+}
+.map-empty-icon { font-size: 2rem; }
+.map-empty-text { font-size: 0.9rem; font-weight: 600; color: var(--t1); }
+.map-empty-sub { font-size: 0.78rem; color: var(--t2); }
+
 /* --- States -------------------------------------------------------------- */
 .state-row td { text-align: center; padding: 4rem 1.5rem; color: var(--t2); }
 .state-icon { font-size: 2.5rem; display: block; margin-bottom: 0.85rem; }
@@ -476,7 +537,7 @@ td { padding: 0.85rem 1.25rem; vertical-align: middle; color: var(--t1); }
   background: rgba(0,0,0,0.8);
   backdrop-filter: blur(10px);
   display: flex; align-items: center; justify-content: center;
-  z-index: 1000; padding: 1.5rem;
+  z-index: 2000; padding: 1.5rem;
   animation: fadeIn 0.15s ease;
 }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }

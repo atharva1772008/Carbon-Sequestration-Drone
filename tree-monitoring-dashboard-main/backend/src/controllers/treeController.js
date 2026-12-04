@@ -1,24 +1,82 @@
 const TreeData = require('../models/TreeData');
 
 /**
+ * Parse an optional numeric form field.
+ * Returns null when the field is missing/empty, NaN when it is not a number.
+ */
+const parseOptionalNumber = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  const num = parseFloat(value);
+  return Number.isFinite(num) ? num : NaN;
+};
+
+const isBlank = (value) => value === undefined || value === null || value === '';
+
+/**
  * POST /api/tree/data
  * Called by the Raspberry Pi to submit a new reading.
  * Requires X-Secret-Key header and multipart/form-data body.
  *
  * Body fields:
- *   treeId        (string)  — Tree identifier
- *   tofMeasurement (number) — TOF sensor reading in cm
- *   image         (file)    — Photo of the tree (optional but recommended)
+ *   treeId         (string)  — Tree identifier
+ *   tofMeasurement (number)  — TOF sensor reading in cm
+ *   image          (file)    — Photo of the tree (optional but recommended)
+ *   latitude       (number)  — GPS latitude in decimal degrees (optional)
+ *   longitude      (number)  — GPS longitude in decimal degrees (optional)
+ *   altitude       (number)  — GPS altitude above MSL in metres (optional)
  */
 const addTreeData = async (req, res) => {
   try {
-    const { treeId, tofMeasurement } = req.body;
+    const { treeId, tofMeasurement, latitude, longitude, altitude } = req.body;
 
     // Validate required fields
     if (!treeId || tofMeasurement === undefined) {
       return res.status(400).json({
         success: false,
         message: 'treeId and tofMeasurement are required fields',
+      });
+    }
+
+    // ─── Location validation (optional, but must be consistent) ─────────────
+    const hasLatitude = !isBlank(latitude);
+    const hasLongitude = !isBlank(longitude);
+
+    if (hasLatitude !== hasLongitude) {
+      return res.status(400).json({
+        success: false,
+        message: 'latitude and longitude must be provided together',
+      });
+    }
+
+    const parsedLatitude = parseOptionalNumber(latitude);
+    const parsedLongitude = parseOptionalNumber(longitude);
+    const parsedAltitude = parseOptionalNumber(altitude);
+
+    if (hasLatitude && (Number.isNaN(parsedLatitude) || Number.isNaN(parsedLongitude))) {
+      return res.status(400).json({
+        success: false,
+        message: 'latitude and longitude must be valid numbers',
+      });
+    }
+
+    if (Number.isNaN(parsedAltitude)) {
+      return res.status(400).json({
+        success: false,
+        message: 'altitude must be a valid number',
+      });
+    }
+
+    if (hasLatitude && (parsedLatitude < -90 || parsedLatitude > 90)) {
+      return res.status(400).json({
+        success: false,
+        message: 'latitude must be between -90 and 90',
+      });
+    }
+
+    if (hasLongitude && (parsedLongitude < -180 || parsedLongitude > 180)) {
+      return res.status(400).json({
+        success: false,
+        message: 'longitude must be between -180 and 180',
       });
     }
 
@@ -29,6 +87,9 @@ const addTreeData = async (req, res) => {
       treeId,
       tofMeasurement: parseFloat(tofMeasurement),
       imageName,
+      latitude: hasLatitude ? parsedLatitude : null,
+      longitude: hasLongitude ? parsedLongitude : null,
+      altitude: parsedAltitude,
     });
 
     return res.status(201).json({
@@ -65,6 +126,9 @@ const getAllTreeData = async (req, res) => {
       imageUrl: record.imageName
         ? `${baseUrl}/uploads/${record.imageName}`
         : null,
+      latitude: record.latitude,
+      longitude: record.longitude,
+      altitude: record.altitude,
       createdAt: record.createdAt,
     }));
 

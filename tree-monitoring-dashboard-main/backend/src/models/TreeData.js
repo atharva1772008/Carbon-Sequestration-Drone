@@ -20,6 +20,36 @@ const TreeDataSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+
+    // GPS latitude in decimal degrees (captured by the Pixhawk)
+    latitude: {
+      type: Number,
+      min: -90,
+      max: 90,
+      default: null,
+    },
+
+    // GPS longitude in decimal degrees (captured by the Pixhawk)
+    longitude: {
+      type: Number,
+      min: -180,
+      max: 180,
+      default: null,
+    },
+
+    // Altitude above mean sea level in metres
+    altitude: {
+      type: Number,
+      default: null,
+    },
+
+    // Marks demo/seed records so they can be removed without touching real data.
+    // Hidden from normal queries (select: false) and never returned by the API.
+    isSeed: {
+      type: Boolean,
+      default: false,
+      select: false,
+    },
   },
   {
     // Automatically adds createdAt and updatedAt fields
