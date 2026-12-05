@@ -61,10 +61,10 @@ export default function TreeMap({ data }) {
           <Popup>
             <div className="map-popup">
               <strong>🌳 {row.treeId}</strong>
-              <div>TOF: {row.tofMeasurement} cm</div>
+              <div>TOF: {(Number(row.tofMeasurement) / 100).toFixed(2)} m</div>
               {row.co2 !== null && row.co2 !== undefined && (
                 <div>
-                  CO₂ stored: {row.co2.toLocaleString()} kg
+                  CO₂ stored: {(row.co2 / 1000).toFixed(3)} t
                 </div>
               )}
               <div>Lat: {Number(row.latitude).toFixed(6)}</div>

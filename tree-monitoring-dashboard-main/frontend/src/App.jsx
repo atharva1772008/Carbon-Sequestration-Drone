@@ -135,8 +135,8 @@ function TreeTable({ data, loading, error, dbhMap, onDbhChange }) {
                   <span className="tree-id-badge">🌳 {row.treeId}</span>
                 </td>
                 <td>
-                  <span className="tof-value">{row.tofMeasurement}</span>
-                  <span className="tof-unit">cm</span>
+                  <span className="tof-value">{(Number(row.tofMeasurement) / 100).toFixed(2)}</span>
+                  <span className="tof-unit">m</span>
                 </td>
                 <td>
                   <div className="dbh-input-wrapper">
@@ -156,8 +156,8 @@ function TreeTable({ data, loading, error, dbhMap, onDbhChange }) {
                 <td>
                   {co2 !== null ? (
                     <div className="co2-cell">
-                      <span className="co2-value">{co2.toLocaleString()}</span>
-                      <span className="co2-unit"> kg</span>
+                      <span className="co2-value">{(co2 / 1000).toFixed(3)}</span>
+                      <span className="co2-unit"> t</span>
                     </div>
                   ) : (
                     <span className="co2-empty">—</span>
@@ -262,7 +262,7 @@ export default function App() {
   // Stats
   const uniqueTrees = new Set(data.map((d) => d.treeId)).size
   const avgTof = data.length
-    ? (data.reduce((s, d) => s + d.tofMeasurement, 0) / data.length).toFixed(1)
+    ? (data.reduce((s, d) => s + d.tofMeasurement, 0) / data.length / 100).toFixed(2)
     : '—'
   const withImages = data.filter((d) => d.imageUrl).length
   const locatedTrees = data.filter(
@@ -277,7 +277,9 @@ export default function App() {
     const co2 = calcCO2(dbh)
     return sum + (co2 ?? 0)
   }, 0)
-  const totalCO2Display = totalCO2 > 0 ? totalCO2.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—'
+  const totalCO2Display = totalCO2 > 0
+    ? (totalCO2 / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 })
+    : '—'
 
   // Per-row CO₂ for the map popups (same DBH values as the table)
   const mapData = data.map((row) => ({
@@ -320,7 +322,7 @@ export default function App() {
           <span className="stat-icon">📡</span>
           <div className="stat-label">Avg TOF Distance</div>
           <div className="stat-value">{avgTof}</div>
-          <div className="stat-sub">centimetres</div>
+          <div className="stat-sub">metres</div>
         </div>
         <div className="stat-card">
           <span className="stat-icon">📷</span>
@@ -338,7 +340,7 @@ export default function App() {
           <span className="stat-icon">🌍</span>
           <div className="stat-label">Total CO₂ Stored</div>
           <div className="stat-value co2-stat">{totalCO2Display}</div>
-          <div className="stat-sub">kg carbon dioxide</div>
+          <div className="stat-sub">tonnes carbon dioxide</div>
         </div>
       </div>
 
@@ -390,7 +392,7 @@ export default function App() {
           <div className="formula-connector">→</div>
           <div className="formula-result">
             <span className="formula-result-icon">🌿</span>
-            <span className="formula-result-label">kg CO₂<br/>stored</span>
+            <span className="formula-result-label">tonnes CO₂<br/>stored</span>
           </div>
         </div>
       </div>
