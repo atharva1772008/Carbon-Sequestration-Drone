@@ -108,8 +108,26 @@ def wait_for_ch6(master):
 
     armed = False
 
+    # Ask the flight controller to start streaming RC channel data.
+    # Without this some serial/telemetry links never send RC_CHANNELS.
+    try:
+
+        master.mav.request_data_stream_send(
+            master.target_system,
+            master.target_component,
+            mavutil.mavlink.MAV_DATA_STREAM_RC_CHANNELS,
+            10,
+            1
+        )
+
+    except Exception as error:
+
+        print("[TRIGGER] Could not request RC stream:", error)
+
     print("\n[TRIGGER] Waiting for CH6 OFF...")
     print("[TRIGGER] OFF = arm | ON = capture")
+
+    last_status = time.monotonic()
 
     while True:
 
@@ -119,12 +137,38 @@ def wait_for_ch6(master):
             timeout=1
         )
 
+        now = time.monotonic()
+
+        # No RC message at all: say so instead of hanging silently.
         if message is None:
+
+            if now - last_status >= 2:
+
+                print(
+                    "\r[TRIGGER] No RC_CHANNELS received from Pixhawk...   ",
+                    end="",
+                    flush=True
+                )
+
+                last_status = now
+
             continue
 
         pwm = getattr(message, "chan6_raw", None)
 
-        if pwm is None or pwm == 0:
+        # 0 and 65535 are "channel unavailable" placeholders.
+        if pwm is None or pwm in (0, 65535):
+
+            if now - last_status >= 2:
+
+                print(
+                    f"\r[TRIGGER] CH6 unavailable (raw={pwm})...   ",
+                    end="",
+                    flush=True
+                )
+
+                last_status = now
+
             continue
 
         print(
