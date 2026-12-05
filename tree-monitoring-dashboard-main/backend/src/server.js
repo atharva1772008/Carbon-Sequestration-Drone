@@ -16,7 +16,12 @@ connectDB();
 // Allow requests from the frontend (configured via FRONTEND_URL in .env)
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+     origin: [
+    'https://carbon-sequestration-drone.vercel.app',
+    'https://carbon-sequestration-drone-h0xhqs3xp-rakshit-diwanis-projects.vercel.app',
+    'http://localhost:5173',
+    process.env.FRONTEND_URL
+  ],
     methods: ['GET', 'POST'],
   })
 );
