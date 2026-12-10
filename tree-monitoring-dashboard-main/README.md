@@ -134,12 +134,16 @@ python send_data.py
 |---|---|
 | `API_URL` | Address of the backend server |
 | `DEVICE_SECRET` | Must match `DEVICE_SECRET` in the backend `.env` |
-| `TREE_ID` | Unique name for the tree being monitored |
-| `SEND_INTERVAL_SECONDS` | How often the Pi sends data (in seconds) |
-| `MAX_RETRIES` | How many times to retry if the network fails |
-| `GPS_TIMEOUT` | Seconds to wait for a valid 3D GPS fix from the Pixhawk |
-| `GPS_STREAM_RATE_HZ` | Requested Pixhawk position stream rate (Hz) |
+| `MAVLINK_PORT` / `MAVLINK_BAUD` | Pixhawk serial connection |
+| `TOF_PORT` / `TOF_BAUD` | SEN0648 ToF sensor serial connection |
+| `CH6_THRESHOLD` | FlySky CH6 PWM threshold (>= triggers one capture) |
+| `CAPTURE_DURATION` | ToF sampling window in seconds (min-distance sample is used) |
+| `TREE_ID_PREFIX` / `TREE_COUNTER_FILE` | Auto tree ID generation (`T001...`) using a persistent counter |
+| `CAPTURE_DIR` | Local folder for captured images/counter file |
 | `REQUIRE_GPS` | If `true`, skip uploads that have no GPS fix (default `false`) |
+| `ENABLE_UPLOAD` | Dry-run when `false`; real backend upload when `true` |
+
+> **DBH note:** DBH is **not** entered on the Pi in production. It is entered from the frontend dashboard. The `send2data.py` test script may prompt for DBH in terminal for local CSV verification only.
 
 ---
 

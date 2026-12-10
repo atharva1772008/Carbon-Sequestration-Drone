@@ -1,234 +1,80 @@
-# Plan: Add Tree Location (GPS from Pixhawk) to Tree Monitor
+﻿# Plan: Align code with `send2data.py` (TOF + Tree ID fix)
 
-> Status: **All decisions confirmed. Awaiting final approval before code changes.**
-> Display decision: **Embedded interactive map (Leaflet)**.
+> Status: **Code-complete / checks passed** (hardware validation pending)
+> Last updated: 2026-12-10
 
-## 1. Objective
+## Goal
+- Fix two production issues: **TOF readings not stored correctly in DB** and **tree IDs not stored correctly**.
+- Use `raspberry-pi/send2data.py` as the source-of-truth (user-verified: terminal outputs are perfect).
+- Update the rest of the code (Pi production script, backend, frontend/docs as needed) to match `send2data.py`.
 
-Capture the **GPS location of each tree** from the Pixhawk flight controller (via MAVLink on the Raspberry Pi), send it through the existing backend API, store it in MongoDB, and display it on the dashboard — including an **embedded interactive map** with a pin per tree.
+## Confirmed decisions / constraints
+- `send2data.py` is the reference for correct TOF reading + tree ID behavior.
+- `send2data.py` may include a **terminal DBH input** for local testing. **Production must NOT prompt for DBH**; DBH is entered from the frontend dashboard (existing behavior) and is not sent by the Pi.
+- Capture flow must be triggered by **FlySky CH6 (Pixhawk RC)**: arm on CH6 OFF, capture+send once on CH6 ON, then wait for OFF before next capture. (Already present in `send2data.py` and `send_data.py`.)
+- Keep GPS/location handling working (optional location; respect `REQUIRE_GPS`).
+- Keep backend/frontend contract stable unless a change is required: `tofMeasurement` is stored as **cm (number)**; frontend displays metres as `tofMeasurement / 100`.
 
-The "one more detail" requested is the **tree location**, sent as GPS readings from the drone's Pixhawk.
+## Source-of-truth (`send2data.py`) - extracted behavior
+- [x] Read `send2data.py` and documented verified behavior.
+- TOF: decode 16-byte `NLink_TOFSense_Frame0` frames (`0x57 0x00`), checksum, `distance_status == 1`, range `0.05-50.0 m`. Read continuously for **5 seconds** after CH6 trigger, collect valid samples, pick the sample with **minimum TOF distance** (`min(samples, key=distance)`). Use the altitude/GPS captured alongside that selected sample.
+- Tree ID: auto-increment `T001`, `T002`, ... (`T{n:03d}`) determined from existing CSV rows (next = max existing + 1).
+- Trigger: Pixhawk MAVLink (`/dev/ttyAMA0`, 115200), wait heartbeat, establish ground reference from `GLOBAL_POSITION_INT.relative_alt`. Detect CH6 rising edge (`chan6_raw >= 1800`).
+- GPS: lat/lon from `GLOBAL_POSITION_INT` (`lat/lon / 1e7`), relative altitude from `relative_alt/1000`.
+- DBH: **manual terminal input** (`input("Enter tree DBH (cm): ")`) - test-only; saved to CSV. Must NOT exist in production upload script.
+- Output: saves CSV row; (no backend upload in this script).
 
-Current record saved to DB:
-```
-treeId, tofMeasurement, imageName, createdAt, updatedAt
-```
-Target record:
-```
-treeId, tofMeasurement, imageName,
-latitude, longitude, altitude,          <-- NEW (GPS location, MSL metres)
-createdAt, updatedAt
-```
+## Mapping (target)
+- `treeId`: `T001` format string (auto, no manual prompt in production) -> backend `treeId` (string) -> frontend displays as-is.
+- `tofMeasurement`: selected min TOF distance converted to **cm** (`min_tof_m * 100`) -> backend `tofMeasurement` (Number, cm) -> frontend shows `m` as `/100`.
+- `latitude/longitude`: decimal degrees from GPS -> backend optional fields.
+- `altitude`: GPS altitude in metres MSL (`alt/1000`) for backend (keeps existing contract); `send2data.py` uses relative alt for height calc (CSV-only) - do not break backend contract.
+- `dbh_cm`: terminal-only in `send2data.py`; frontend-only in production.
 
----
+## Work plan
 
-## 2. Current Architecture (relevant flow)
+### 1. Baseline & mapping
+- [x] Read `send2data.py` and document verified behavior.
+- [x] Define field/unit mapping.
 
-1. `raspberry-pi/send_data.py`
-   - Connects to Pixhawk over MAVLink, waits for **CH6** RC trigger.
-   - Reads **TOF** sensor (`tof_sensor.py`), captures photo (`camera.py`).
-   - POSTs `multipart/form-data` to `POST /api/tree/data` with `treeId`, `tofMeasurement`, `image`.
-   - Note: `pixhawk.py` exists as a helper class but `send_data.py` currently uses its **own inline** MAVLink functions (`connect_pixhawk`, `wait_for_ch6`).
-2. Backend
-   - `routes/tree.js` → `apiKeyAuth` (`X-Secret-Key`) → `multer` upload → `treeController.js`.
-   - `models/TreeData.js` (Mongoose schema).
-3. Frontend
-   - `App.jsx` polls `GET /api/tree/data` every 10s.
-   - Renders a **7-column** table (`colSpan = 7` in loading/error/empty states).
-   - Computes CO₂ from user-entered DBH (unrelated to location).
+### 2. Raspberry Pi - production `send_data.py` aligned to `send2data.py`
+- [x] Use CH6 trigger (kept rising-edge OFF->ON, aligned default threshold to 1800, configurable).
+- [x] Replace single-read TOF with 5-second capture window: collect valid TOF samples, select minimum-distance sample (same as `send2data.py`).
+- [x] Auto-generate tree ID as `T###` (persistent counter file) instead of fixed `TREE_ID` env default.
+- [x] On trigger: capture 5s TOF window (with live GPS updates) -> take camera photo -> build record using min-TOF sample + paired GPS -> upload to backend (no DBH prompt).
+- [x] Keep `ENABLE_UPLOAD` dry-run and `REQUIRE_GPS` behavior.
+- [x] Log accepted TOF (m/cm), treeId, GPS, and exact payload values.
 
----
+### 3. Raspberry Pi - TOF decoder support
+- [x] Update `tof_sensor.py` to support the verified frame-reading approach (`read_frame()` for continuous sampling + compatible `read_measurement()`).
 
-## 3. Backend Changes
+### 4. Raspberry Pi - `send2data.py` (test script)
+- [x] Confirmed CH6 trigger already present in provided version (saved as-is).
+- [x] Kept as test/reference script (includes terminal DBH prompt by design); no DBH prompt added to production.
 
-### 3.1 Model — `backend/src/models/TreeData.js`
-Add optional fields (all `default: null` so existing records and existing Pi clients keep working):
+### 5. DBH handling
+- [x] DBH terminal prompt stays in `send2data.py` only.
+- [x] Confirmed `send_data.py` has no DBH prompt and sends no DBH.
+- [x] Frontend DBH/CO2 flow unchanged.
 
-| Field | Type | Rule |
-|---|---|---|
-| `latitude` | Number | min `-90`, max `90` |
-| `longitude` | Number | min `-180`, max `180` |
-| `altitude` | Number | meters above MSL (no range restriction) |
+### 6. Backend alignment
+- [x] Verified backend accepts `T###` string treeId and numeric cm `tofMeasurement`; no backend code change needed.
 
-> Only lat/lon/alt are stored. GPS fix quality is used **on the Pi** to decide whether a reading is valid, but is **not persisted**.
+### 7. Frontend alignment
+- [x] Confirmed frontend contract unchanged (displays `tofMeasurement/100` m, shows treeId as-is); no frontend code change needed.
 
-### 3.2 Controller — `backend/src/controllers/treeController.js`
-In `addTreeData`:
-- Read `latitude`, `longitude`, `altitude` from `req.body`.
-- Parse with `parseFloat`; treat empty/missing as `null`.
-- Validation:
-  - If **either** `latitude` or `longitude` is provided, **both** must be present → else `400`.
-  - `latitude` within `[-90, 90]`, `longitude` within `[-180, 180]` → else `400`.
-  - Invalid non-numeric values → `400`.
-- Persist the values (set `null` when absent).
-- Keep the existing required checks for `treeId` and `tofMeasurement` unchanged.
+### 8. Docs / config
+- [x] Updated `raspberry-pi/.env.example`, `raspberry-pi/README.md`, and root `README.md`.
 
-In `getAllTreeData`:
-- Include `latitude`, `longitude`, `altitude` in each mapped record.
+### 9. Verification
+- [x] Python scripts compile (`py_compile`) - passed.
+- [x] Backend syntax checks passed (`node --check` on server/config/routes/controller/model/middleware). No automated test script defined.
+- [x] Frontend `npm run lint` + `npm run build` passed.
+- [x] Manual sanity: payload shape matches backend expectations (`treeId`, `tofMeasurement` cm, optional lat/lon/altitude, image).
 
-### 3.3 API contract (updated)
+## Progress log
+- 2026-12-10: Plan created. Inspected current code.
+- 2026-12-10: Received `send2data.py` content from user. Extracted verified TOF/treeId/CH6/DBH behavior and updated plan. Starting implementation.
 
-`POST /api/tree/data` — `multipart/form-data`, header `X-Secret-Key`:
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `treeId` | string | ✅ | Tree identifier |
-| `tofMeasurement` | number | ✅ | TOF distance in cm |
-| `image` | file | ❌ | Photo |
-| `latitude` | number | ❌ | Decimal degrees, `-90..90` |
-| `longitude` | number | ❌ | Decimal degrees, `-180..180` |
-| `altitude` | number | ❌ | Meters above mean sea level |
-
-- If `latitude`/`longitude` are omitted → record saved with `null` location (backward compatible).
-- If one is provided without the other, or out of range → `400 Bad Request`.
-
-`GET /api/tree/data` — each record now also returns `latitude`, `longitude`, `altitude` (`null` when absent).
-
-### 3.4 Docs
-- Update `backend/README.md` (POST body table, model description, response).
-- Update root `README.md` (`APIs`, POST fields, example responses, env vars).
-- No `.env` changes required for the backend.
-
----
-
-## 4. Raspberry Pi Changes
-
-### 4.1 `raspberry-pi/pixhawk.py` — add GPS reader
-Add a method `get_gps_position(timeout=10)` to the `Pixhawk` class:
-- Request the position stream from the flight controller:
-  ```python
-  master.mav.request_data_stream_send(
-      master.target_system, master.target_component,
-      mavutil.mavlink.MAV_DATA_STREAM_POSITION, 5, 1)
-  ```
-- Listen for `GPS_RAW_INT` (preferred) with a fallback to `GLOBAL_POSITION_INT`.
-- Accept only `fix_type >= 3` (3D fix); `< 3` is ignored (used for validation only, not stored).
-- Convert units:
-  - `lat`, `lon` are `deg × 1e7` → divide by `1e7`.
-  - `alt` is millimetres → divide by `1000` (metres MSL).
-- Return:
-  ```python
-  { "latitude": ..., "longitude": ..., "altitude": ... }
-  ```
-- Return `None` on timeout or insufficient fix.
-
-### 4.2 `raspberry-pi/send_data.py` — include GPS in the payload
-- Add a `read_gps(master)` helper (consistent with the file's existing inline MAVLink helpers), **or** reuse `pixhawk.Pixhawk`.
-- After TOF + camera capture and before upload, fetch GPS:
-  - On success: add `latitude`, `longitude`, `altitude` to the `data` dict.
-  - On failure: log a clear warning.
-    - `REQUIRE_GPS=false` (default): upload **without** location (API allows null).
-    - `REQUIRE_GPS=true`: abort this capture and send nothing.
-- New env vars (documented in `.env.example`):
-  - `GPS_TIMEOUT` (default `10`, seconds)
-  - `REQUIRE_GPS` (default `false`)
-  - `GPS_STREAM_RATE_HZ` (optional, default `5`)
-- Keep `ENABLE_UPLOAD` dry-run behavior intact (in dry-run, still print the GPS reading).
-
-### 4.3 `raspberry-pi/.env.example` — create (currently missing)
-Document all Pi vars, including the new GPS ones:
-`API_URL`, `DEVICE_SECRET`, `TREE_ID`, `MAVLINK_PORT`, `MAVLINK_BAUD`, `TOF_PORT`,
-`TOF_BAUD`, `CH6_THRESHOLD`, `CAPTURE_DIR`, `API_TIMEOUT`, `ENABLE_UPLOAD`,
-`GPS_TIMEOUT`, `REQUIRE_GPS`, `GPS_STREAM_RATE_HZ`.
-
-> The root README already tells users to `cp .env.example .env` in the Pi folder, but the file does not exist — this fixes that gap.
-
----
-
-## 5. Frontend Changes — Embedded Map
-
-### 5.1 Dependencies — `frontend/package.json`
-- Add **`leaflet`** (`^1.9`) and **`react-leaflet`** (v5, React 19 compatible).
-- Import Leaflet CSS once (`import 'leaflet/dist/leaflet.css'` in `main.jsx`).
-- Marker icons: use **`CircleMarker`** (no image assets) **or** configure `L.Icon.Default` icon URLs — avoids the classic missing-marker-icon bug under Vite.
-
-### 5.2 New component — `frontend/src/TreeMap.jsx`
-- Render a `<MapContainer>` with a tile layer and one marker per record that has valid `latitude`/`longitude`.
-- Tiles: keyless **OpenStreetMap** standard tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`) with proper attribution. CARTO raster tiles now require a free API key, so they are not used for the keyless demo.
-- Fit the map view to all markers (`bounds`), or center on the newest reading if only one.
-- Marker `<Popup>` shows: tree ID, TOF distance, coordinates, altitude (MSL), and the tree image thumbnail if present.
-- Show a friendly "No location data yet" placeholder when no valid coordinates exist.
-
-### 5.3 `frontend/src/App.jsx`
-- Add a **"Tree Locations"** map card (reuse the glass `table-card` styling) above the sensor table.
-- Add a **Location** column to the table showing `lat, lon` (6 dp) + altitude; `—` when null.
-- Update loading/error/empty `colSpan` from **7 → 8**.
-- (Optional) Add a **"Located Trees"** stat card = rows with a non-null location.
-
-### 5.4 `frontend/src/index.css`
-- Add `.map-card`, `.tree-map` (fixed height ~420px, rounded, responsive), `.map-empty`, and `.location-cell` / `.location-coords` / `.location-empty` styles.
-- `frontend/src/App.css` is unused template CSS (not imported); **no changes** there.
-
----
-
-## 6. Files To Be Modified
-
-**Backend**
-- `backend/src/models/TreeData.js`
-- `backend/src/controllers/treeController.js`
-- `backend/README.md`
-
-**Raspberry Pi**
-- `raspberry-pi/pixhawk.py`
-- `raspberry-pi/send_data.py`
-- `raspberry-pi/.env.example` *(new)*
-
-**Frontend**
-- `frontend/package.json` (+ lockfile via install)
-- `frontend/src/TreeMap.jsx` *(new)*
-- `frontend/src/App.jsx`
-- `frontend/src/main.jsx` (Leaflet CSS import)
-- `frontend/src/index.css`
-
-**Docs**
-- `README.md` (root)
-
-*No DB migration needed — Mongoose optional fields default to `null`.*
-
----
-
-## 7. Verification Plan
-
-**Backend** (with MongoDB running)
-- POST with GPS via curl → `201`, `GET` returns matching lat/lon/alt.
-- POST without GPS → `201`, location fields `null` (backward compatible).
-- POST with only `latitude` (no `longitude`) → `400`.
-- POST with out-of-range lat/lon → `400`.
-
-**Frontend**
-- `npm install` succeeds; `npm run lint` (oxlint) and `npm run build` pass.
-- Table shows Location column; embedded map renders pins for records with GPS; empty state otherwise.
-
-**Raspberry Pi**
-- `python -m py_compile send_data.py pixhawk.py tof_sensor.py camera.py` passes.
-- On hardware: confirm CH6 trigger → TOF → camera → GPS fix ≥ 3 → upload; verify DB + dashboard.
-- Test with `ENABLE_UPLOAD=false` dry run first to validate GPS parsing without creating records.
-
----
-
-## 8. Confirmed Decisions
-
-1. **Location = Pixhawk GPS at capture time** (drone position ≈ tree location). ✅
-2. **Coordinate source**: `GPS_RAW_INT`, require `fix_type >= 3`; fallback `GLOBAL_POSITION_INT`. ✅
-3. **Altitude**: store **MSL metres**. ✅
-4. **Location optional**: missing GPS → upload proceeds, fields saved as `null`. ✅ (`REQUIRE_GPS` default `false`.)
-5. **Stored fields**: only `latitude`, `longitude`, `altitude` (no fix/satellite metadata). ✅
-6. **Map display**: **embedded interactive Leaflet map** with a pin per tree. ✅
-
----
-
-## 9. Out of Scope
-
-- No changes to authentication (`X-Secret-Key`) or image upload behavior.
-- No geospatial indexing / clustering / heatmaps (basic pins only).
-- Actual hardware execution cannot be done in this environment; Pi changes will be syntax-checked only.
-
----
-
-## 10. Approval
-
-**Awaiting final go-ahead.** Once approved, I will implement in this order:
-1. Backend model + controller + docs
-2. Raspberry Pi GPS reader + payload
-3. Frontend: dependencies, embedded map component, table column, styles
-4. Install deps + lint / build / syntax verification
+- 2026-12-10: Implemented production alignment - rewrote `send_data.py` (5s min-distance TOF window, auto `T###` counter, CH6 rising-edge, no DBH), updated `tof_sensor.py` decoder, saved `send2data.py` reference, updated env/docs. `py_compile` passed.
+- 2026-12-10: Ran remaining non-hardware checks - frontend lint/build passed; backend Node syntax checks passed. Hardware test still pending (user will run later).
